@@ -1,13 +1,6 @@
 #!/usr/bin/env bash
-#
-# install-bc250-kernel.sh — Instala o meta-pacote linux-cachyos-bc250-meta
-# diretamente dos GitHub Releases (sem usar o repositório pacman quebrado).
-#
-# Uso: sudo ./install-bc250-kernel.sh
-#
 set -euo pipefail
 
-# ---------- Configuração ----------
 readonly REPO_OWNER="MastaG"
 readonly REPO_NAME="linux-cachyos-bc250"
 readonly RELEASE_TAG="repo"
@@ -18,7 +11,6 @@ readonly FAN_MODULE_CONF="/etc/modules-load.d/nct6687.conf"
 readonly REPO_BLOCK="bc250-cachyos"
 readonly META_PATTERN="linux-cachyos-bc250-meta-[^/]*\.pkg\.tar\.zst$"
 
-# ---------- Cores ----------
 readonly C_RED=$'\033[1;31m' C_GRN=$'\033[1;32m' C_YLW=$'\033[1;33m'
 readonly C_BLU=$'\033[1;34m' C_RST=$'\033[0m'
 log()  { echo "${C_BLU}[*]${C_RST} $*"; }
@@ -26,13 +18,11 @@ ok()   { echo "${C_GRN}[✓]${C_RST} $*"; }
 warn() { echo "${C_YLW}[!]${C_RST} $*"; }
 die()  { echo "${C_RED}[✗]${C_RST} $*" >&2; exit 1; }
 
-# ---------- Pre-flight ----------
 [[ $EUID -eq 0 ]] || die "Execute como root: sudo $0"
 command -v pacman >/dev/null 2>&1 || die "pacman não encontrado."
 command -v curl   >/dev/null 2>&1 || die "curl não encontrado. Instale com: pacman -S curl"
 command -v perl   >/dev/null 2>&1 || warn "perl não encontrado (usaremos grep -P como fallback)."
 
-# ---------- 1) Remover bloco [bc250-cachyos] quebrado ----------
 remove_broken_repo() {
     log "Verificando bloco [${REPO_BLOCK}] em ${PACMAN_CONF}..."
     if grep -q "^\[${REPO_BLOCK}\]" "$PACMAN_CONF"; then
@@ -49,21 +39,18 @@ remove_broken_repo() {
     fi
 }
 
-# ---------- 2) Ativar módulo nct6687 ----------
 enable_fan_module() {
     log "Ativando carregamento do módulo nct6687..."
     printf 'nct6687\n' > "$FAN_MODULE_CONF"
     ok "Módulo nct6687 configurado em ${FAN_MODULE_CONF}."
 }
 
-# ---------- 3) Listar assets do release ----------
 fetch_asset_urls() {
     curl -fsSL "$API_URL" \
         | grep -oP '"browser_download_url":\s*"\K[^"]+' \
         | grep '\.pkg\.tar\.zst$'
 }
 
-# ---------- 4) Baixar um asset para o WORKDIR ----------
 download_to_workdir() {
     local url=$1 fname
     fname=$(basename "$url")
@@ -78,7 +65,6 @@ download_to_workdir() {
     fi
 }
 
-# ---------- 4b) Remover versões antigas do meta ----------
 cleanup_old_meta() {
     local keep=$1 f
     for f in "${WORKDIR}"/linux-cachyos-bc250-meta-*.pkg.tar.zst; do
@@ -90,7 +76,6 @@ cleanup_old_meta() {
     done
 }
 
-# ---------- 5) Encontrar URL de um pacote por nome + versão ----------
 find_url_for_dep() {
     local dep=$1
     local pkgname="${dep%%[<>=]*}"
@@ -125,7 +110,6 @@ find_url_for_dep() {
     echo "$matches" | tail -1
 }
 
-# ---------- 6) Instalar todos os .pkg.tar.zst do WORKDIR ----------
 attempt_install() {
     local files=("${WORKDIR}"/*.pkg.tar.zst)
     if [ ! -e "${files[0]}" ]; then
@@ -134,27 +118,19 @@ attempt_install() {
     pacman -U --noconfirm --needed --noprogressbar "${files[@]}" 2>&1 < /dev/null
 }
 
-# ---------- 7) Extrair deps faltantes (PT + EN) ----------
 extract_missing() {
     local input
     input=$(cat)
     {
-        # Português e inglês com aspas duplas
-        #   não é possível resolver "X"
-        #   não foi possível satisfazer a dependência "X"
-        #   cannot resolve "X"
         printf '%s\n' "$input" \
             | grep -oP '(?:resolver?|dependency|dependência)\s+"\K[^"]+' \
             || true
-        # Inglês com aspas simples
-        #   unable to satisfy dependency 'X'
         printf '%s\n' "$input" \
             | grep -oP "dependency\s+'\K[^']+" \
             || true
     } | sort -u
 }
 
-# ---------- 8) Loop principal ----------
 install_bc250() {
     log "Consultando GitHub API para listar assets..."
     ALL_URLS=$(fetch_asset_urls || true)
@@ -173,7 +149,6 @@ install_bc250() {
     download_to_workdir "$meta_url" || die "Falha ao baixar meta-pacote."
     cleanup_old_meta "$(basename "$meta_url")"
 
-    # Atualiza a base de pacotes oficiais (necessário p/ resolver deps dos repos padrão)
     if ! pacman -Sy --noconfirm >/dev/null 2>&1; then
         warn "pacman -Sy falhou. Prosseguindo mesmo assim."
     fi
@@ -231,7 +206,6 @@ install_bc250() {
     die "Número máximo de rodadas (${max_rounds}) atingido."
 }
 
-# ---------- 9) Pós-instalação ----------
 post_install() {
     log "Pacotes bc250 instalados:"
     pacman -Q 2>/dev/null | grep 'bc250' || warn "Nenhum pacote bc250 na lista."
@@ -243,7 +217,6 @@ post_install() {
     warn "para que a telemetria (temperaturas/clocks) seja lida corretamente."
 }
 
-# ---------- Main ----------
 main() {
     echo "${C_BLU}==== Instalador CachyOS BC-250 (meta via GitHub) ====${C_RST}"
     remove_broken_repo
