@@ -23,19 +23,19 @@ Baixe o CachyOS em [https://cachyos.org/download/](https://cachyos.org/download/
 
 #
 
-Os comandos abaixo executam os scripts na ordem recomendada. O script 01 instala o kernel personalizado do MastaG diretamente dos GitHub Releases, sem depender do repositório quebrado. O script 02 prepara os repositórios, dependências e ferramentas de teste. O script 03 aplica as otimizações, instala o governor, configura swap, parâmetros do kernel, telemetria, KytyPS5-Native e desbloqueio das CUs.
+Os comandos abaixo executam os scripts na ordem recomendada. O script 01 instala o kernel personalizado do MastaG. O script 02 prepara os repositórios, dependências e ferramentas de teste. O script 03 aplica as otimizações, instala o governor, configura swap, parâmetros do kernel, telemetria, KytyPS5-Native e desbloqueio das CUs.
 
 ```console 01
 curl -s https://raw.githubusercontent.com/LnhoJ/BC250-CachyOS-PS5/refs/heads/main/01-kernel_mastag.sh | sudo bash
 ```
 
-> Após este script, recomenda-se reiniciar para bootar no kernel instalado antes de prosseguir.
+> Após o script 01, recomenda-se reiniciar para bootar no kernel instalado antes de prosseguir.
 
 ```console 02
 curl -s https://raw.githubusercontent.com/LnhoJ/BC250-CachyOS-PS5/refs/heads/main/02-pre_config.sh | sudo bash
 ```
 
-> Após este script, recomenda-se reiniciar caso queira usar o FurMark durante o teste de estabilidade das Compute Units (CUs). Caso contrário, pode-se reiniciar após o script 03.
+> Após o script 2, recomenda-se reiniciar caso queira usar o FurMark durante o teste de estabilidade das Compute Units (CUs). Caso contrário, pode-se reiniciar após o script 03.
 
 ```console 03
 curl -s https://raw.githubusercontent.com/LnhoJ/BC250-CachyOS-PS5/refs/heads/main/03-config.sh -o /tmp/03-config.sh
