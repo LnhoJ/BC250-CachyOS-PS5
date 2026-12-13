@@ -201,7 +201,7 @@ sudo systemctl enable cyan-skillfish-governor-smu
 
 #
 
-## <p align="center"> Agradecimentos e Créditos </p>
+## <p align="center"> Créditos </p>
 
 #
 
