@@ -101,14 +101,6 @@ run_as_user() {
     sudo -u "$ORIGINAL_USER" bash -c "$*"
 }
 
-# ============================================================
-# Acumulador unificado de parâmetros do kernel.
-#   - Todos os módulos do script chamam add_kparam() para
-#     agendar; nada é escrito no bootloader até apply_kernel_params().
-#   - apply_kernel_params() é chamado UMA VEZ ao final (após a
-#     seção do Kyty), garantindo uma única escrita em
-#     /etc/default/limine e um único limine-update.
-# ============================================================
 declare -a KERNEL_EXTRA_PARAMS=()
 
 add_kparam() {
@@ -124,7 +116,6 @@ apply_kernel_params() {
     local limine="${1:-/etc/default/limine}"
     local cmdline_file="/etc/kernel/cmdline"
 
-    # ---- Fallback: sem limine, escreve em /etc/kernel/cmdline ----
     if [[ ! -f "$limine" ]]; then
         warn "Arquivo $limine ausente — aplicando em $cmdline_file"
         mkdir -p "$(dirname "$cmdline_file")"
@@ -138,7 +129,6 @@ apply_kernel_params() {
 
     cp -a "$limine" "${limine}.bak.$(date +%Y%m%d-%H%M%S)"
 
-    # ---- Extrai o conteúdo de TODAS as linhas KERNEL_CMDLINE[default] (= e +=) ----
     local merged=""
     local line
     while IFS= read -r line; do
@@ -149,7 +139,6 @@ apply_kernel_params() {
 
     [[ -z "$merged" ]] && merged="$(cat /proc/cmdline)"
 
-    # ---- Tokeniza e deduplica por chave (último valor vence) ----
     declare -A kv=()
     declare -a order=()
     local t k
@@ -161,7 +150,6 @@ apply_kernel_params() {
         kv[$k]="$t"
     done
 
-    # ---- Aplica os parâmetros agendados (sobrescrevem existentes) ----
     local p
     for p in "${KERNEL_EXTRA_PARAMS[@]}"; do
         k="${p%%=*}"
@@ -169,7 +157,6 @@ apply_kernel_params() {
         kv[$k]="$p"
     done
 
-    # ---- Normalização: mitigations e loglevel sempre no fim ----
     local -a new_order=()
     for k in "${order[@]}"; do
         [[ "$k" == "mitigations" || "$k" == "loglevel" ]] && continue
@@ -179,7 +166,6 @@ apply_kernel_params() {
     [[ -n "${kv[loglevel]+x}"   ]] && new_order+=("loglevel")
     order=("${new_order[@]}")
 
-    # ---- Reconstrói e escreve UMA ÚNICA linha ----
     local final=""
     for k in "${order[@]}"; do final+="${kv[$k]} "; done
     final="${final% }"
@@ -191,13 +177,6 @@ apply_kernel_params() {
     ok "Kernel cmdline consolidado: ${#order[@]} parâmetro(s) em $limine (linha única)"
 }
 
-# ============================================================
-# Criação de swapfile — versão unificada para os 3 branches
-# (default, custom_path, device_file).
-#   - $1 swapfile  : caminho final do arquivo swap
-#   - $2 fs_base   : path cujo filesystem é inspecionado (btrfs vs outros)
-#   - $3 is_default: "true" aplica o tratamento btrfs de /var/swap
-# ============================================================
 ensure_swapfile() {
     local swapfile="$1" fs_base="${2:-/}" is_default="${3:-false}"
 
@@ -268,20 +247,6 @@ else
     ok "bc250-smu-oc instalado com sucesso"
 fi
 
-# ============================================================
-# Função reutilizável: aplica a config otimizada do Governor GPU.
-# Idempotente. Usada na etapa cyan E novamente após o Cockpit,
-# para garantir que o install.sh do Cockpit não sobrescreva.
-# Pressupõe que o arquivo existe; se não tiver [load-target] ou
-# [frequency-range], os sed dessas seções são no-op.
-#
-# Normaliza também dois parâmetros recomendados pelo Cockpit em
-# kernels modernos (evitam conflito direto com a SMU do driver):
-#   - set-method = "kernel"  : delega ao driver via sysfs, em vez de
-#                              escrever direto no PCI config 0xb8.
-#   - fix-metrics = false    : não faz polling manual na SMU Queue 3
-#                              (msg 0x3c), evitando timeouts.
-# ============================================================
 apply_governor_config() {
     local cfg="$1"
     [[ -f "$cfg" ]] || return 0
@@ -296,7 +261,6 @@ apply_governor_config() {
         s/^\(max = \)[0-9]\+\(.*\)/\11900\2/
     }' "$cfg"
 
-    # ---- Recomendações do Cockpit: set-method e fix-metrics ----
     if grep -qE '^set-method[[:space:]]*=' "$cfg"; then
         sed -i 's/^set-method[[:space:]]*=.*/set-method = "kernel"/' "$cfg"
     else
@@ -391,8 +355,6 @@ EOF
     ok "Arquivo de configuração criado manualmente"
 fi
 
-# Aplica imediatamente se o serviço estiver ativo, para que a
-# troca de set-method/fix-metrics já valha sem esperar o Cockpit.
 if systemctl is-active --quiet cyan-skillfish-governor-smu.service 2>/dev/null; then
     systemctl restart cyan-skillfish-governor-smu.service >/dev/null 2>&1 || true
     ok "cyan-skillfish-governor-smu.service reiniciado (aplica novas configs)"
@@ -475,7 +437,6 @@ else
 
         SWAPFILE="$mount_point/swapfile"
 
-        # Persiste a partição no fstab ANTES de criar o swapfile
         if $MOUNTED_BY_SCRIPT && ! swapon --show | grep -q "$SWAPFILE"; then
             grep -q "^$chosen_dev" /etc/fstab || echo "$chosen_dev $mount_point auto defaults,nofail 0 0" >> /etc/fstab
         fi
@@ -490,11 +451,6 @@ sysctl vm.swappiness=120 >/dev/null
 echo "vm.swappiness=120" > /etc/sysctl.d/99-swappiness.conf
 ok "swappiness definido como 120"
 
-# ============================================================
-# Configuração do Kernel — Fase 1: apenas AGENDAR parâmetros.
-# A escrita efetiva no bootloader ocorre UMA única vez em
-# apply_kernel_params(), após a seção do Kyty.
-# ============================================================
 header "Configuração do Kernel e Initcpio"
 subheader "Parâmetros do kernel (agendados)"
 USB_APLICADO="não"
@@ -534,7 +490,6 @@ if [[ -f "$UDEV_RULE" ]]; then
     ok "Regra udev já existe: $UDEV_RULE"
 else
     cat > "$UDEV_RULE" <<'EOF'
-# Desativa o autosuspend USB para todos os dispositivos
 ACTION=="add", SUBSYSTEM=="usb", TEST=="power/control", ATTR{power/control}="on"
 EOF
     ok "Regra udev criada: $UDEV_RULE"
@@ -553,12 +508,6 @@ CURRENT_AUTOSUSPEND=$(cat /sys/module/usbcore/parameters/autosuspend 2>/dev/null
 info "usbcore.autosuspend atual: $CURRENT_AUTOSUSPEND (após reboot deve ser -1)"
 USB_APLICADO="sim"
 
-# ============================================================
-# Integração do telemetry.sh (BC250-Cockpit-Pro)
-#   - Clona em /opt (permanente) em vez de /tmp (volátil)
-#   - Após o install.sh, corrige qualquer referência remanescente
-#     a /tmp/BC250-Cockpit-Pro nos units e reinicia os serviços
-# ============================================================
 header "Instalação do BC250-Cockpit-Pro (Telemetria)"
 
 TELEMETRY_STATUS="não instalado"
@@ -566,7 +515,6 @@ TELEMETRY_STATUS="não instalado"
 TELEM_DISTRO="unknown"
 TELEM_DISTRO_LIKE="unknown"
 if [ -f /etc/os-release ]; then
-    # shellcheck disable=SC1091
     . /etc/os-release
     TELEM_DISTRO="$ID"
     TELEM_DISTRO_LIKE="${ID_LIKE:-$ID}"
@@ -633,7 +581,6 @@ else
     ok "Repositório clonado em $COCKPIT_DIR"
     chmod +x "$COCKPIT_DIR/install.sh"
 
-    # Drivers DKMS opcionais (INSTALL_DKMS=true ./testconf.sh)
     if [[ "${INSTALL_DKMS:-false}" == "true" ]]; then
         subheader "Drivers DKMS (opcional)"
 
@@ -664,12 +611,6 @@ else
         info "Drivers DKMS pulados (use INSTALL_DKMS=true para instalar)"
     fi
 
-    # ------------------------------------------------------------
-    # Executar instalador oficial
-    #   - desativa pipefail/errexit durante a execução para que
-    #     o rc do 'yes' (SIGPIPE=141) não mascare o rc do install.sh
-    #   - se rc=141 mas os units existirem, considera SUCESSO
-    # ------------------------------------------------------------
     subheader "Executando install.sh oficial"
     TELEM_INSTALL_LOG="/tmp/bc250-cockpit-install.log"
 
@@ -786,29 +727,13 @@ else
         fi
     fi
 fi
-# ============================================================
-# Fim da integração do telemetry.sh
-# ============================================================
 
-# ------------------------------------------------------------
-# Garante que a config do governor (cyan) prevaleça:
-# o install.sh do Cockpit pode ter sobrescrito o config.toml.
-# (o restart do serviço é feito UMA única vez na seção
-#  "Ativação do Governor GPU", ao final do script)
-# ------------------------------------------------------------
 if [[ -f /etc/cyan-skillfish-governor-smu/config.toml ]]; then
     subheader "Reaplicando config do Governor (pós-Cockpit)"
     apply_governor_config /etc/cyan-skillfish-governor-smu/config.toml
     ok "Config do Governor restaurada (350-1900 MHz, set-method=kernel, fix-metrics=false)"
 fi
 
-# ============================================================
-# Instalação: KytyPS5-Native (executada incondicionalmente)
-#   - Adiciona repositório [bc250-cachyos] do MastaG
-#   - Instala kernel linux-cachyos-bc250 + headers
-#   - AGENDA parâmetros amdgpu.* (aplicação no final)
-#   - Baixa AppImage no home do usuário real
-# ============================================================
 header "Instalação do KytyPS5-Native"
 echo "  Esta etapa irá:"
 echo "    • Adicionar o repositório [bc250-cachyos] ao pacman"
@@ -826,7 +751,6 @@ if [[ -z "$ORIGINAL_HOME" ]] || [[ ! -d "$ORIGINAL_HOME" ]]; then
 else
     KTY_FAILED=""
 
-    # ---------- Etapa 1: repositório [bc250-cachyos] ----------
     subheader "Repositório [bc250-cachyos]"
     if grep -q '^\[bc250-cachyos\]' /etc/pacman.conf; then
         ok "Repositório [bc250-cachyos] já existe"
@@ -842,7 +766,6 @@ else
         fi
     fi
 
-    # ---------- Etapa 2: kernel linux-cachyos-bc250 ----------
     if [[ -z "$KTY_FAILED" ]]; then
         subheader "Kernel linux-cachyos-bc250"
         info "Sincronizando base de dados do pacman..."
@@ -863,17 +786,6 @@ else
         fi
     fi
 
-    # ---------- Etapa 3: AGENDAR parâmetros do Kyty ----------
-    # NOTA: amdgpu.bc250_gfx_eop_events=2 é ESSENCIAL para o KytyPS5-Native
-    #       (roteia as interrupções EOP da GPU para o emulador; sem ele o
-    #       jogo sofre SIGSEGV em runtimeLinker.cpp durante o carregamento).
-    #       Os demais parâmetros bc250_* completam o conjunto exigido pelo
-    #       KytyPS5-Native e pelo correto funcionamento da GPU BC250:
-    #         - gfx_queues=2       : 2 filas gráficas (necessário p/ Kyty)
-    #         - mtype_rw=1         : leitura/escrita via MTYPE (coerência)
-    #         - tlb_flush_type=0   : flush de TLB por GFX (comportamento padrão)
-    #         - flush_by_runlist=3 : flush por runlist (3 = por IB/runlist)
-    # A escrita efetiva no Limine ocorre UMA vez em apply_kernel_params().
     if [[ -z "$KTY_FAILED" ]]; then
         subheader "Parâmetros do kernel do Kyty (agendados)"
         add_kparam "amdgpu.sched_policy=2"
@@ -888,7 +800,6 @@ else
         ok "Parâmetros do Kyty agendados (sched, vm, cwsr, bc250_*)"
     fi
 
-    # ---------- Etapa 4: AppImage KytyPS5-Native ----------
     if [[ -z "$KTY_FAILED" ]]; then
         subheader "Dependências e AppImage KytyPS5-Native"
         pacman -S --noconfirm python-pillow >/dev/null 2>&1 || warn "Falha ao instalar python-pillow"
@@ -928,7 +839,6 @@ else
         fi
     fi
 
-    # ---------- Etapa 5: instalador auxiliar (--install-helper) ----------
     if [[ -z "$KTY_FAILED" ]]; then
         subheader "Instalador auxiliar (--install-helper)"
         info "Configura helper GPU (kyty-lodhw), grupo render e desativa shrinker do zswap"
@@ -939,7 +849,6 @@ else
             rmdir /root/Applications 2>/dev/null || true
         fi
 
-        # 'sudo -u -H' garante que $HOME seja o do usuário alvo
         if sudo -u "$ORIGINAL_USER" -H "$APPIMAGE_PATH" --install-helper; then
             ok "Instalador auxiliar executado"
             warn "Faça logout/login após o reboot para o grupo 'render' surtir efeito"
@@ -960,17 +869,7 @@ else
         KTY_STATUS="falhou ($KTY_FAILED)"
     fi
 fi
-# ============================================================
-# Fim da instalação do KytyPS5-Native
-# ============================================================
 
-# ============================================================
-# Aplicação CONSOLIDADA dos parâmetros do kernel
-#   - Um único ponto de escrita em /etc/default/limine
-#   - Um único limine-update
-#   - Executado independentemente do Kyty ter sido instalado
-#     (garante que os parâmetros base sempre valham)
-# ============================================================
 header "Aplicando Parâmetros do Kernel"
 subheader "Limine (aplicação consolidada)"
 if apply_kernel_params "/etc/default/limine"; then
@@ -1026,13 +925,6 @@ else
     echo "  ${yellow}Operação cancelada. A liberação é temporária.${reset}"
 fi
 
-# ============================================================
-# Governador GPU — Ativação e persistência
-#   'restart' = stop + start: recarrega o config.toml reaplicado
-#   após o Cockpit e garante o serviço rodando. Em seguida,
-#   pergunta ao usuário se está estável e, em caso afirmativo,
-#   habilita (enable) o serviço no boot.
-# ============================================================
 header "Ativação do Governor GPU (cyan-skillfish-governor-smu)"
 
 if systemctl restart cyan-skillfish-governor-smu.service 2>/dev/null; then
